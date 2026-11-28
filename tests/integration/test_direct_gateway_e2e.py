@@ -19,6 +19,7 @@ import pytest
 from identark.exceptions import CostCapExceededError, PathNotAllowedError
 from identark.gateways.direct import DirectGateway
 from identark.models import Message, Role, StreamChunk
+from identark.pricing import estimate_cost
 
 
 def _mock_openai_client() -> Any:
@@ -213,13 +214,15 @@ class TestCostTracking:
         The cap is checked before each call: the call that crosses it completes,
         and the next one is refused without reaching the provider.
         """
+        # Half of one mock call (10 in / 20 out), so price changes can't flip it
+        cap = estimate_cost("gpt-4o-mini", 10, 20) / 2
         with tempfile.TemporaryDirectory() as tmpdir:
             client = _mock_openai_client()
             gateway = DirectGateway(
                 llm_client=client,
                 model="gpt-4o-mini",
                 workspace_dir=tmpdir,
-                cost_cap_usd=0.00001,  # Below the ~$0.0000135 cost of one mock call
+                cost_cap_usd=cap,
             )
 
             await gateway.invoke_llm([Message(role=Role.USER, content="Test")])
@@ -227,8 +230,8 @@ class TestCostTracking:
             with pytest.raises(CostCapExceededError) as exc_info:
                 await gateway.invoke_llm([Message(role=Role.USER, content="Test")])
 
-            assert exc_info.value.cap_usd == 0.00001
-            assert exc_info.value.consumed_usd >= 0.00001
+            assert exc_info.value.cap_usd == cap
+            assert exc_info.value.consumed_usd >= cap
             assert client.chat.completions.create.await_count == 1
 
     @pytest.mark.asyncio
