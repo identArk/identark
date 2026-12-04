@@ -37,6 +37,9 @@ jobs:
       - name: Run unit tests
         run: pytest tests/unit/ -v --cov=identark --cov-report=xml
 
+      - name: Run integration tests
+        run: pytest tests/integration/ -q
+
       - name: Run SDK benchmarks
         run: |
           pip install pytest-benchmark
