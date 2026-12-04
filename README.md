@@ -206,6 +206,20 @@ Write your agent against the protocol. The implementation — local or productio
 - **MockGateway for testing** — no LLM calls in your test suite; full call recording for assertions
 - **Full type annotations** — `py.typed` marker; works with mypy strict mode
 
+### Custom token pricing
+
+`set_pricing_table()` merges onto the active table, so repeated calls add up.
+Prices loaded from `IDENTARK_PRICING_URL` or `~/.identark/pricing.json` are
+preserved. `reset_pricing_table()` restores the table to its starting state.
+
+```python
+from identark import reset_pricing_table, set_pricing_table
+
+set_pricing_table({"my-model": {"input": 1.0, "output": 2.0}})
+set_pricing_table({"other-model": {"input": 0.5, "output": 1.0}})  # my-model is kept
+reset_pricing_table()  # back to bundled prices plus any URL/file overrides
+```
+
 ---
 
 ## Testing your agents
