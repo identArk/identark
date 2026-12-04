@@ -1,6 +1,31 @@
 """Tests for identark.pricing module."""
 
-from identark.pricing import estimate_cost, get_pricing, list_known_models, set_pricing_table
+import json
+from collections.abc import Iterator
+from pathlib import Path
+
+import pytest
+
+import identark.pricing as pricing_module
+from identark.pricing import (
+    estimate_cost,
+    get_pricing,
+    list_known_models,
+    reset_pricing_table,
+    set_pricing_table,
+)
+
+
+@pytest.fixture(autouse=True)
+def _restore_pricing_state() -> Iterator[None]:
+    """Keep the module-level pricing table isolated between tests."""
+    saved = (
+        pricing_module._pricing_table.copy(),
+        pricing_module._base_table.copy(),
+        pricing_module._initialized,
+    )
+    yield
+    pricing_module._pricing_table, pricing_module._base_table, pricing_module._initialized = saved
 
 
 class TestPricing:
@@ -90,3 +115,57 @@ class TestPricing:
         assert pricing is not None
         assert pricing["input"] == 2.00
         assert pricing["output"] == 6.00
+
+    def test_two_set_calls_add_up(self) -> None:
+        """A second call keeps the first call's overrides."""
+        set_pricing_table({"model-a": {"input": 1.0, "output": 2.0}})
+        set_pricing_table({"model-b": {"input": 3.0, "output": 4.0}})
+
+        assert get_pricing("model-a") == {"input": 1.0, "output": 2.0}
+        assert get_pricing("model-b") == {"input": 3.0, "output": 4.0}
+
+        # A later value for the same model wins.
+        set_pricing_table({"model-a": {"input": 5.0, "output": 6.0}})
+        assert get_pricing("model-a") == {"input": 5.0, "output": 6.0}
+
+    def test_file_override_survives_set(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Prices loaded from ~/.identark/pricing.json survive a programmatic override."""
+        home = tmp_path / "home"
+        config_dir = home / ".identark"
+        config_dir.mkdir(parents=True)
+        (config_dir / "pricing.json").write_text(
+            json.dumps({"file-model": {"input": 7.0, "output": 8.0}})
+        )
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+        monkeypatch.delenv("IDENTARK_PRICING_URL", raising=False)
+
+        # Force initialization with the file override in place.
+        assert get_pricing("file-model") == {"input": 7.0, "output": 8.0}
+        set_pricing_table({"code-model": {"input": 1.0, "output": 2.0}})
+
+        assert get_pricing("file-model") == {"input": 7.0, "output": 8.0}
+        assert get_pricing("code-model") == {"input": 1.0, "output": 2.0}
+
+    def test_reset_restores_starting_table(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """reset_pricing_table discards programmatic overrides only."""
+        home = tmp_path / "home"
+        config_dir = home / ".identark"
+        config_dir.mkdir(parents=True)
+        (config_dir / "pricing.json").write_text(
+            json.dumps({"file-model": {"input": 7.0, "output": 8.0}})
+        )
+        monkeypatch.setattr(Path, "home", staticmethod(lambda: home))
+        monkeypatch.delenv("IDENTARK_PRICING_URL", raising=False)
+
+        assert get_pricing("file-model") == {"input": 7.0, "output": 8.0}
+        set_pricing_table({"temp-model": {"input": 1.0, "output": 2.0}})
+        assert get_pricing("temp-model") is not None
+
+        reset_pricing_table()
+        assert get_pricing("temp-model") is None
+        assert get_pricing("file-model") == {"input": 7.0, "output": 8.0}
+        assert get_pricing("gpt-4o") is not None
