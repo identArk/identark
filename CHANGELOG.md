@@ -21,6 +21,14 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   the final chunk reported 0 tokens, and the soft cost cap never tripped on
   streaming. Cost and the final chunk now come after the stream ends. Expect
   streamed calls to start counting toward the cost cap.
+- **`ControlPlaneGateway` keeps the session the control plane assigns.** With no
+  `session_id` argument and no `IDENTARK_SESSION_ID`, the gateway sent no session
+  id on any call, so later calls were not tied to the first call's session and
+  `get_session_cost()` had no session to report. It now keeps the session id from
+  the first response (the body for `invoke_llm` and `persist_messages`, the
+  `X-Session-ID` header for `invoke_llm_stream`) and sends it on every later call.
+  A session you set yourself is never replaced. New read-only `session_id`
+  property.
 
 ### Added
 - **`reset_pricing_table()`** restores the bundled prices plus any URL or file
