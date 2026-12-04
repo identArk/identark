@@ -74,7 +74,12 @@ class ControlPlaneGateway:
         url:         Control plane base URL. Auto-detected from
                      ``IDENTARK_CONTROL_PLANE_URL``.
         session_id:  Session identifier. Auto-detected from ``IDENTARK_SESSION_ID``.
-        timeout:     Per-request timeout in seconds. Default: 30.
+                     If neither is set, the gateway keeps the session the
+                     control plane assigns on the first call and reuses it for
+                     every later call, so costs add up in one session. Set it
+                     yourself if several calls may start before the first one
+                     returns.
+        timeout:    Per-request timeout in seconds. Default: 30.
         max_retries: Retry attempts on transient failures. Default: 3.
         history:     Where conversation history lives. ``"server"`` (default):
                      the control plane keeps it, encrypted and deleted after
@@ -196,6 +201,7 @@ class ControlPlaneGateway:
         )
 
         data = await self._post("/llm/invoke", payload)
+        self._adopt_session(data.get("session_id"))
         response = self._parse_llm_response(data)
         if self._history_mode == "client":
             assistant: dict[str, Any] = {"role": "assistant", "content": response.message.content}
@@ -225,7 +231,8 @@ class ControlPlaneGateway:
         if self._session_id:
             payload["session_id"] = self._session_id
 
-        await self._post("/messages/persist", payload)
+        data = await self._post("/messages/persist", payload)
+        self._adopt_session(data.get("session_id"))
         logger.debug("persist_messages count=%d", len(messages))
 
     async def request_file_url(
@@ -269,6 +276,7 @@ class ControlPlaneGateway:
             if response.status_code >= 400:
                 await response.aread()
                 self._raise_4xx(response)
+            self._adopt_session(response.headers.get("X-Session-ID"))
 
             async for line in response.aiter_lines():
                 # Skip empty lines, comments, and non-data fields
@@ -318,6 +326,17 @@ class ControlPlaneGateway:
             self._client_history.extend(
                 [*new_dicts, {"role": "assistant", "content": "".join(streamed)}]
             )
+
+    @property
+    def session_id(self) -> str | None:
+        """The session this gateway uses, or ``None`` before the first call assigns one."""
+        return self._session_id
+
+    def _adopt_session(self, session_id: object) -> None:
+        """Keep the session the control plane assigned, unless one is already set."""
+        if not self._session_id and isinstance(session_id, str) and session_id:
+            self._session_id = session_id
+            logger.debug("ControlPlaneGateway adopted session_id=%s", session_id)
 
     @property
     def history_mode(self) -> Literal["server", "client"]:
