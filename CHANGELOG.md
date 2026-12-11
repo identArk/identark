@@ -8,6 +8,17 @@ This project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [Unreleased]
 
+### Fixed
+- **`set_pricing_table()` now merges instead of replacing.** Repeated calls add
+  up (a later value for the same model wins), and prices loaded from
+  `IDENTARK_PRICING_URL` or `~/.identark/pricing.json` survive a programmatic
+  override. Previously each call rebuilt the table from the bundled defaults,
+  silently dropping earlier overrides and file/URL prices.
+
+### Added
+- **`reset_pricing_table()`** restores the bundled prices plus any URL or file
+  overrides, discarding programmatic overrides. Exported from `identark`.
+
 ---
 
 ## [1.4.0] — 2026-11-23

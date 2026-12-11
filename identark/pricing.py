@@ -62,6 +62,10 @@ _BUNDLED_PRICING: dict[str, ModelPricing] = {
 
 # Active pricing table — starts as bundled, can be overridden
 _pricing_table: dict[str, ModelPricing] = _BUNDLED_PRICING.copy()
+# Snapshot of the table after bundled defaults and any URL/file overrides have
+# loaded, before any programmatic set_pricing_table calls. Kept so
+# reset_pricing_table can restore that starting point.
+_base_table: dict[str, ModelPricing] = _BUNDLED_PRICING.copy()
 _initialized: bool = False
 
 
@@ -96,17 +100,18 @@ def _fetch_remote_pricing(url: str) -> dict[str, ModelPricing] | None:
 
 def _initialize() -> None:
     """Initialize pricing table from overrides if available."""
-    global _pricing_table, _initialized
+    global _pricing_table, _base_table, _initialized
     if _initialized:
         return
 
     # Priority: env URL > local file > bundled
     if url := os.environ.get("IDENTARK_PRICING_URL"):
         if remote := _fetch_remote_pricing(url):
-            _pricing_table = {**_BUNDLED_PRICING, **remote}
+            _base_table = {**_BUNDLED_PRICING, **remote}
     elif local := _load_local_overrides():
-        _pricing_table = {**_BUNDLED_PRICING, **local}
+        _base_table = {**_BUNDLED_PRICING, **local}
 
+    _pricing_table = _base_table.copy()
     _initialized = True
 
 
@@ -117,10 +122,26 @@ def get_pricing(model: str) -> ModelPricing | None:
 
 
 def set_pricing_table(table: dict[str, ModelPricing]) -> None:
-    """Programmatically override the pricing table."""
-    global _pricing_table, _initialized
-    _pricing_table = {**_BUNDLED_PRICING, **table}
-    _initialized = True
+    """Merge programmatic overrides onto the active pricing table.
+
+    The table must already reflect any URL or file overrides, so calling this
+    repeatedly adds up: a later value for the same model wins, while entries
+    set by earlier calls are preserved.
+    """
+    global _pricing_table
+    _initialize()
+    _pricing_table = {**_pricing_table, **table}
+
+
+def reset_pricing_table() -> None:
+    """Restore the bundled prices plus any URL or file overrides.
+
+    Programmatic overrides added with set_pricing_table are discarded. The
+    table returns to the state it had before the first set_pricing_table call.
+    """
+    global _pricing_table
+    _initialize()
+    _pricing_table = _base_table.copy()
 
 
 def estimate_cost(

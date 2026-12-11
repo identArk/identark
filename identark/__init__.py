@@ -45,7 +45,7 @@ from identark.models import (
     TokenUsage,
     ToolCall,
 )
-from identark.pricing import estimate_cost, get_pricing, set_pricing_table
+from identark.pricing import estimate_cost, get_pricing, reset_pricing_table, set_pricing_table
 
 __version__ = "1.4.0"
 __author__ = "Gold Okpa"
@@ -79,6 +79,7 @@ __all__ = [
     "estimate_cost",
     "get_pricing",
     "set_pricing_table",
+    "reset_pricing_table",
     # Meta
     "__version__",
 ]
