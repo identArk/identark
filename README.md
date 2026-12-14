@@ -328,7 +328,6 @@ Full exception hierarchy: `IdentArkError > GatewayError > ControlPlaneError > Au
 |---|---|
 | Gold Okpa | [@Goldokpa](https://github.com/Goldokpa) |
 | Kemi | [@Kem-Ada](https://github.com/Kem-Ada) |
-| Linda Oraegbunam | [@obielin](https://github.com/obielin) |
 
 ---
 
