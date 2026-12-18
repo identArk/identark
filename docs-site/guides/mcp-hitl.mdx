@@ -17,9 +17,11 @@ impact, and unusual patterns. The same tool scores higher when its arguments rea
 for production data or secrets.
 
 <Info>
-  Because the score reads the arguments, not just the tool name, a prompt-injected
-  request that reaches for a more sensitive target raises its own score past the
-  approval threshold, regardless of how the request was phrased.
+  Because the score reads the arguments, not just the tool name, a request that
+  reaches for a more sensitive target (production, customer data, credentials)
+  scores higher than the same tool used on a harmless one. Scoring matches on
+  the words in the tool name and arguments, so pair it with policies: with no
+  policies configured, every call needs approval.
 </Info>
 
 ## Endpoints
