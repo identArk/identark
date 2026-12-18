@@ -72,6 +72,14 @@
   "navbar": {
     "links": [
       {
+        "label": "identark.io",
+        "href": "https://identark.io"
+      },
+      {
+        "label": "GitHub",
+        "href": "https://github.com/identArk"
+      },
+      {
         "label": "SDK on PyPI",
         "href": "https://pypi.org/project/identark/"
       },
@@ -82,13 +90,15 @@
     ],
     "primary": {
       "type": "button",
-      "label": "Get an API key",
-      "href": "https://app.identark.io"
+      "label": "Request access",
+      "href": "https://identark.io/signup"
     }
   },
   "footer": {
     "socials": {
-      "github": "https://github.com/identark/identark",
+      "github": "https://github.com/identArk",
+      "x": "https://x.com/identArk",
+      "linkedin": "https://www.linkedin.com/company/identark-io",
       "website": "https://identark.io"
     }
   }

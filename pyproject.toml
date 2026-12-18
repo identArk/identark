@@ -5,13 +5,14 @@ build-backend = "hatchling.build"
 [project]
 name = "identark"
 version = "1.4.0"
-description = "The AgentGateway Protocol — secure, scalable AI agent execution infrastructure"
+description = "IdentArk Python SDK: give AI agents access without giving them your API keys. AgentGateway Protocol with zero-secret agents, cost tracking and audit."
 readme = "README.md"
 license = { text = "MIT" }
 authors = [{ name = "Gold Okpa", email = "gold@identark.io" }]
 keywords = [
-    "ai", "agents", "llm", "sandbox", "infrastructure",
-    "openai", "anthropic", "mistral", "langchain", "gateway",
+    "ai", "agents", "ai-agents", "llm", "gateway", "agent-security",
+    "api-keys", "secrets", "credential-isolation", "mcp", "human-in-the-loop",
+    "openai", "anthropic", "mistral", "langchain", "crewai", "llamaindex",
 ]
 classifiers = [
     "Development Status :: 4 - Beta",
@@ -60,8 +61,8 @@ dev = [
 ]
 
 [project.urls]
-Homepage      = "https://github.com/identark/identark"
-Documentation = "https://github.com/identark/identark#readme"
+Homepage      = "https://identark.io"
+Documentation = "https://docs.identark.io/sdks/python/"
 Repository    = "https://github.com/identark/identark"
 Issues        = "https://github.com/identark/identark/issues"
 Changelog     = "https://github.com/identark/identark/blob/main/CHANGELOG.md"

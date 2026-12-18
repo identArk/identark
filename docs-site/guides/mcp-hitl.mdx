@@ -1,6 +1,6 @@
 ---
 title: "MCP gateway & human-in-the-loop"
-description: "Put IdentArk in front of any MCP tool server; high-risk calls pause for approval."
+description: "Put IdentArk in front of any MCP tool server: risk-score every tool call, pause high-risk calls for human approval, and keep an audit trail."
 ---
 
 Register an MCP tool server once, then route every tool call through
@@ -9,16 +9,19 @@ approval (HITL), and writes an audit entry for each decision.
 
 ## Risk is computed, not hardcoded
 
-Risk scores are derived from the properties of each call — operation class, data
-sensitivity, scope breadth, environment, and taint — **not** fixed per tool. The same
-tool scores higher when its scope widens: an erase with an unbounded `where` clause
-scores far above a targeted one, which is how an injected instruction gets caught and
-refused.
+Each call gets a 0–100 risk score computed from the call itself, not a fixed label
+per tool. Six weighted factors feed it: the operation (read, write, delete, drop…,
+taken from the tool name **and its arguments**), resource sensitivity (production,
+customer data, payments, credentials…), the agent's history, time of day, cost
+impact, and unusual patterns. The same tool scores higher when its arguments reach
+for production data or secrets.
 
 <Info>
-  This is what makes the gateway resistant to prompt injection: widening blast radius
-  raises the score past the approval threshold, regardless of how the request was
-  phrased.
+  Because the score reads the arguments, not just the tool name, a request that
+  reaches for a more sensitive target (production, customer data, credentials)
+  scores higher than the same tool used on a harmless one. Scoring matches on
+  the words in the tool name and arguments, so pair it with policies: with no
+  policies configured, every call needs approval.
 </Info>
 
 ## Endpoints
