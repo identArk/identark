@@ -1,6 +1,6 @@
 ---
 title: "Quickstart"
-description: "From zero to a governed LLM call."
+description: "Create an IdentArk organisation, mint a scoped API key, install the Python or TypeScript SDK and make your first governed LLM call in about ten minutes."
 ---
 
 You'll create an organisation, mint a least-privilege key, install the SDK, and make
@@ -8,13 +8,19 @@ your first cost-accounted LLM call. Total time: about ten minutes.
 
 <Steps>
   <Step title="Create an organisation and get your first key">
+    IdentArk is invite-only during early access, so start by
+    [requesting access](https://identark.io/signup). Your invite email links to
+    `identark.io/signup?invite=…`: sign up there and create keys in the dashboard,
+    or pass the `invite` value to the API with the same work email (personal
+    email domains are not accepted).
+
     Signup returns an `org:admin` key. Store it in a secret manager — it is shown
     **only once**.
 
     ```bash
     curl -X POST https://api.identark.io/v1/orgs/signup \
       -H "Content-Type: application/json" \
-      -d '{"name":"acme","email":"you@acme.com"}'
+      -d '{"name":"acme","email":"you@acme.com","invite_token":"<invite from your email>"}'
     # → { "org_id": "…", "org_name": "acme", "api_key": "csk_…" }
     ```
   </Step>
@@ -34,7 +40,7 @@ your first cost-accounted LLM call. Total time: about ten minutes.
   </Step>
 
   <Step title="Install the SDK">
-    Both SDKs have **zero runtime dependencies**; your provider client is an optional extra.
+    The TypeScript SDK has **no runtime dependencies** and the Python SDK needs only `httpx`; your provider client is an optional extra.
 
     <CodeGroup>
     ```bash Python

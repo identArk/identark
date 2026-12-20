@@ -1,6 +1,6 @@
 ---
 title: "API reference"
-description: "Every /v1 endpoint on the IdentArk control plane."
+description: "Reference for the IdentArk control plane API: every /v1 endpoint, authentication with csk_ keys, and the OpenAPI specification."
 ---
 
 The reference in this section is generated from the control plane's OpenAPI schema —
@@ -33,7 +33,8 @@ Authorization: Bearer csk_…
 The required scope is listed on each endpoint. `org:admin` covers all of them. See
 [Authentication & scopes](/authentication) for the full model. A handful of
 endpoints are public: `POST /v1/orgs/signup`, `POST /v1/auth/signup`,
-`POST /v1/auth/login`, `GET /v1/config/public`, and `GET /health`.
+`POST /v1/auth/login`, `GET /v1/config/public`, and `GET /health`. Both signup
+routes need an invite token while IdentArk is in early access.
 
 ## Conventions
 

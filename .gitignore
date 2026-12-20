@@ -237,3 +237,6 @@ TODO.local.md      # personal notes — use GitHub Issues instead
 # Local-only demos (not for public repo)
 examples/marketing_demo.py
 examples/unboarding_demo.py
+
+# wrangler pages dev scratch
+.wrangler/
