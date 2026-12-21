@@ -25,6 +25,7 @@ Full documentation: https://github.com/identark/identark#readme
 GitHub: https://github.com/identark/identark
 """
 
+from identark._version import __version__
 from identark.exceptions import (
     CredentialExportError,
     CredentialNotExportableError,
@@ -47,7 +48,6 @@ from identark.models import (
 )
 from identark.pricing import estimate_cost, get_pricing, reset_pricing_table, set_pricing_table
 
-__version__ = "1.4.0"
 __author__ = "Gold Okpa"
 __license__ = "MIT"
 

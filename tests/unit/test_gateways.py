@@ -11,6 +11,7 @@ from identark.testing import MockGateway
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
 
+
 def _make_response(content: str = "Test response", cost: float = 0.001) -> LLMResponse:
     return LLMResponse(
         message=Message(role=Role.ASSISTANT, content=content),
@@ -35,15 +36,14 @@ def _make_tool_response() -> LLMResponse:
 
 # ── MockGateway ───────────────────────────────────────────────────────────────
 
+
 class TestMockGateway:
     @pytest.mark.asyncio
     async def test_returns_queued_response(self):
         mock = MockGateway()
         mock.queue_response(_make_response("Hello!"))
 
-        response = await mock.invoke_llm(
-            new_messages=[Message(role=Role.USER, content="Hi")]
-        )
+        response = await mock.invoke_llm(new_messages=[Message(role=Role.USER, content="Hi")])
         assert response.message.content == "Hello!"
 
     @pytest.mark.asyncio
@@ -90,13 +90,17 @@ class TestMockGateway:
         mock.queue_response(_make_response())
         mock.queue_response(_make_response())
 
-        await mock.invoke_llm(new_messages=[
-            Message(role=Role.USER, content="a"),
-            Message(role=Role.USER, content="b"),
-        ])
-        await mock.invoke_llm(new_messages=[
-            Message(role=Role.USER, content="c"),
-        ])
+        await mock.invoke_llm(
+            new_messages=[
+                Message(role=Role.USER, content="a"),
+                Message(role=Role.USER, content="b"),
+            ]
+        )
+        await mock.invoke_llm(
+            new_messages=[
+                Message(role=Role.USER, content="c"),
+            ]
+        )
 
         assert mock.total_messages_sent == 3
 
@@ -158,14 +162,17 @@ class TestMockGateway:
 
 # ── DirectGateway init ────────────────────────────────────────────────────────
 
+
 class TestDirectGatewayInit:
     def test_raises_on_none_client(self):
         from identark import DirectGateway
+
         with pytest.raises(ConfigurationError):
             DirectGateway(llm_client=None, model="gpt-4o")
 
     def test_raises_on_empty_model(self):
         from identark import DirectGateway
+
         with pytest.raises(ConfigurationError):
             DirectGateway(llm_client=object(), model="")
 
@@ -201,6 +208,19 @@ class TestDirectGatewayInit:
             assert url.method == "PUT"
             assert "output.txt" in url.url
 
+    @pytest.mark.asyncio
+    async def test_file_url_expiry_is_in_the_future(self):
+        import tempfile
+        from datetime import datetime, timezone
+
+        from identark import DirectGateway
+
+        with tempfile.TemporaryDirectory() as tmp:
+            gw = DirectGateway(llm_client=object(), model="gpt-4o", workspace_dir=tmp)
+            url = await gw.request_file_url("/workspace/output.txt", method="GET")
+            expires_at = datetime.fromisoformat(url.expires_at)
+            assert expires_at > datetime.now(timezone.utc)
+
     def test_initial_cost_is_zero(self):
         import asyncio
         import tempfile
@@ -226,7 +246,36 @@ class TestDirectGatewayInit:
             assert gw._total_cost == 0.0
 
 
+class TestRetryAfterExtraction:
+    """_retry_after_from_exception reads provider SDK shapes (#57)."""
+
+    def test_reads_response_header(self):
+        from identark.gateways.direct import _retry_after_from_exception
+
+        class FakeResponse:
+            headers = {"retry-after": "12"}
+
+        class FakeSDKError(Exception):
+            response = FakeResponse()
+
+        assert _retry_after_from_exception(FakeSDKError()) == 12
+
+    def test_reads_direct_attribute_when_present(self):
+        from identark.gateways.direct import _retry_after_from_exception
+
+        class FakeSDKError(Exception):
+            retry_after = 45
+
+        assert _retry_after_from_exception(FakeSDKError()) == 45
+
+    def test_default_when_missing(self):
+        from identark.gateways.direct import _retry_after_from_exception
+
+        assert _retry_after_from_exception(Exception("boom")) == 60
+
+
 # ── DirectGateway provider detection ─────────────────────────────────────────
+
 
 class TestDirectGatewayProviderDetection:
     """Tests for automatic and explicit provider detection."""

@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import AsyncGenerator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -41,6 +41,26 @@ from identark.pricing import estimate_cost as _estimate_cost
 from identark.validation import validate_tool_definitions
 
 logger = logging.getLogger("identark.direct")
+
+
+def _retry_after_from_exception(exc: Exception, default: int = 60) -> int:
+    """Read Retry-After from a provider SDK exception, if it exposes one.
+
+    Provider SDKs surface the header on ``exc.response.headers`` rather than
+    as a ``retry_after`` attribute, so check both (#57).
+    """
+    direct = getattr(exc, "retry_after", None)
+    if isinstance(direct, int):
+        return direct
+    headers = getattr(getattr(exc, "response", None), "headers", None)
+    if headers is not None:
+        raw = headers.get("retry-after")
+        if raw is not None:
+            try:
+                return int(raw)
+            except (TypeError, ValueError):
+                pass
+    return default
 
 
 class DirectGateway:
@@ -219,7 +239,9 @@ class DirectGateway:
         if method == "PUT":
             resolved.parent.mkdir(parents=True, exist_ok=True)
 
-        expiry = datetime.now(timezone.utc).replace(hour=23, minute=59).isoformat()
+        # Relative expiry: a "today at 23:59" timestamp would already be in
+        # the past if this runs after 23:59 UTC (#57).
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
         url = resolved.as_uri()
 
         logger.debug("request_file_url path=%s method=%s url=%s", file_path, method, url)
@@ -434,14 +456,19 @@ class DirectGateway:
 
         # Rate limit: class name or 429 status
         if "RateLimitError" in exc_mro:
-            retry_after: int | None = getattr(exc, "retry_after", None)
             raise RateLimitError(
-                str(exc), provider=self._provider, retry_after_seconds=retry_after or 60
+                str(exc),
+                provider=self._provider,
+                retry_after_seconds=_retry_after_from_exception(exc),
             ) from exc
 
         status_code = getattr(exc, "status_code", None)
         if status_code == 429:
-            raise RateLimitError(str(exc), provider=self._provider) from exc
+            raise RateLimitError(
+                str(exc),
+                provider=self._provider,
+                retry_after_seconds=_retry_after_from_exception(exc),
+            ) from exc
 
         # Content policy: class name, error code, or status 400 with specific message
         if "ContentFilterFinishReasonError" in exc_mro or "ContentFilter" in exc_class_name:
@@ -472,11 +499,19 @@ class DirectGateway:
 
         # Rate limit
         if "RateLimitError" in exc_mro:
-            raise RateLimitError(str(exc), provider="anthropic") from exc
+            raise RateLimitError(
+                str(exc),
+                provider="anthropic",
+                retry_after_seconds=_retry_after_from_exception(exc),
+            ) from exc
 
         status_code = getattr(exc, "status_code", None)
         if status_code == 429:
-            raise RateLimitError(str(exc), provider="anthropic") from exc
+            raise RateLimitError(
+                str(exc),
+                provider="anthropic",
+                retry_after_seconds=_retry_after_from_exception(exc),
+            ) from exc
 
         # Content policy (Anthropic uses "content_policy_violation" error type)
         error_type = getattr(exc, "type", None) or getattr(exc, "error_type", None)
