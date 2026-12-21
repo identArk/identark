@@ -198,17 +198,12 @@ class ControlPlaneGateway:
         data = await self._post("/llm/invoke", payload)
         response = self._parse_llm_response(data)
         if self._history_mode == "client":
-            assistant: dict[str, Any] = {"role": "assistant", "content": response.message.content}
-            if response.tool_calls:
-                assistant["tool_calls"] = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {"name": tc.function.name, "arguments": tc.function.arguments},
-                    }
-                    for tc in response.tool_calls
-                ]
-            self._client_history.extend([*new_dicts, assistant])
+            assistant = Message(
+                role=Role.ASSISTANT,
+                content=response.message.content,
+                tool_calls=response.tool_calls,
+            )
+            self._client_history.extend([*new_dicts, assistant.to_openai_dict()])
         return response
 
     async def persist_messages(self, messages: list[Message]) -> None:
@@ -571,6 +566,7 @@ class ControlPlaneGateway:
                 role=Role(msg_data.get("role", "assistant")),
                 content=msg_data.get("content", ""),
                 tokens=usage_data.get("output_tokens", 0),
+                tool_calls=tool_calls,
             ),
             cost_usd=float(data.get("cost_usd", 0.0)),
             model=data.get("model", "unknown"),
