@@ -69,9 +69,7 @@ class TestTokenUsage:
         assert usage.cached_tokens == 0
 
     def test_with_cached(self):
-        usage = TokenUsage(
-            input_tokens=100, output_tokens=50, total_tokens=150, cached_tokens=40
-        )
+        usage = TokenUsage(input_tokens=100, output_tokens=50, total_tokens=150, cached_tokens=40)
         assert usage.cached_tokens == 40
 
 
@@ -116,3 +114,26 @@ class TestPresignedURL:
         )
         assert url.method == "PUT"
         assert url.file_path == "/workspace/file.txt"
+
+
+class TestMessageToolCalls:
+    """Message must be able to carry assistant tool_calls (#53)."""
+
+    def test_to_openai_dict_omits_tool_calls_when_empty(self):
+        msg = Message(role=Role.ASSISTANT, content="hi")
+        assert "tool_calls" not in msg.to_openai_dict()
+
+    def test_to_openai_dict_serializes_tool_calls(self):
+        msg = Message(
+            role=Role.ASSISTANT,
+            content="",
+            tool_calls=[ToolCall(id="c1", function=Function(name="search", arguments='{"q": 1}'))],
+        )
+        d = msg.to_openai_dict()
+        assert d["tool_calls"] == [
+            {
+                "id": "c1",
+                "type": "function",
+                "function": {"name": "search", "arguments": '{"q": 1}'},
+            }
+        ]
