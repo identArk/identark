@@ -80,6 +80,10 @@ class MockControlPlane:
         """Create a mock httpx Response."""
         resp = AsyncMock()
         resp.status_code = status
+        # Real httpx responses always expose headers; use a real (empty) dict
+        # so library code reading e.g. Retry-After never hits an un-awaited
+        # AsyncMock coroutine.
+        resp.headers = {}
         if json_data is not None:
             resp.json = MagicMock(return_value=json_data)
             resp.text = json.dumps(json_data)

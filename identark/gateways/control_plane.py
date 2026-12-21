@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 import httpx
 
+from identark._version import __version__
 from identark.exceptions import (
     AuthenticationError,
     ConfigurationError,
@@ -32,6 +33,7 @@ from identark.exceptions import (
     CredentialResolveScopeError,
     NetworkError,
     PathNotAllowedError,
+    RateLimitError,
     SessionNotFoundError,
 )
 from identark.models import (
@@ -146,7 +148,7 @@ class ControlPlaneGateway:
             headers={
                 "Authorization": f"Bearer {self._api_key}",
                 "Content-Type": "application/json",
-                "X-IdentArk-SDK": "1.0.0",
+                "X-IdentArk-SDK": __version__,
             },
             timeout=timeout,
         )
@@ -522,6 +524,12 @@ class ControlPlaneGateway:
         message = body.get("message", response.text)
         status = response.status_code
 
+        if status == 429:
+            raise RateLimitError(
+                message,
+                provider="control_plane",
+                retry_after_seconds=_retry_after_seconds(response),
+            )
         if status == 401 or error_code == "authentication_failed":
             raise AuthenticationError(
                 message,
@@ -619,3 +627,14 @@ def _credential_export_error(exc: ControlPlaneError, path: str) -> CredentialExp
     return CredentialExportError(
         exc.message, error_code=exc.error_code, path=path, required_scope=required_scope
     )
+
+
+def _retry_after_seconds(response: httpx.Response, default: int = 60) -> int:
+    """Parse the Retry-After header, falling back to a sane default."""
+    raw = response.headers.get("retry-after")
+    if raw is None:
+        return default
+    try:
+        return int(raw)
+    except (TypeError, ValueError):
+        return default
