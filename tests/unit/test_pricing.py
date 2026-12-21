@@ -15,17 +15,31 @@ from identark.pricing import (
     set_pricing_table,
 )
 
+# Pristine snapshot taken at module import time — before any test runs.
+# Restoring a per-test snapshot instead would preserve whatever state an
+# earlier test file left behind (e.g. integration tests that initialise the
+# pricing table through DirectGateway), which breaks the tests below that
+# rely on _initialize() re-running against a monkeypatched home directory.
+_PRISTINE_STATE = (
+    pricing_module._pricing_table.copy(),
+    pricing_module._base_table.copy(),
+    pricing_module._initialized,
+)
+
 
 @pytest.fixture(autouse=True)
 def _restore_pricing_state() -> Iterator[None]:
-    """Keep the module-level pricing table isolated between tests."""
-    saved = (
-        pricing_module._pricing_table.copy(),
-        pricing_module._base_table.copy(),
-        pricing_module._initialized,
-    )
+    """Restore the pristine module-level pricing state after each test."""
     yield
-    pricing_module._pricing_table, pricing_module._base_table, pricing_module._initialized = saved
+    (
+        pricing_module._pricing_table,
+        pricing_module._base_table,
+        pricing_module._initialized,
+    ) = (
+        _PRISTINE_STATE[0].copy(),
+        _PRISTINE_STATE[1].copy(),
+        _PRISTINE_STATE[2],
+    )
 
 
 class TestPricing:
