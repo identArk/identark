@@ -150,7 +150,7 @@ function headTags({ page, title, description, noindex = false }) {
     `<meta name="description" content="${escapeHtml(description)}">`,
     `<meta name="robots" content="${noindex ? "noindex" : "index, follow, max-image-preview:large"}">`,
     url && `<link rel="canonical" href="${url}">`,
-    url && page !== "introduction" && titles.has(page) && `<link rel="alternate" type="text/markdown" href="${SITE}/${page}.md">`,
+    url && titles.has(page) && `<link rel="alternate" type="text/markdown" href="${SITE}/${page}.md">`,
     `<meta property="og:site_name" content="IdentArk Docs">`,
     `<meta property="og:type" content="${page === "introduction" ? "website" : "article"}">`,
     `<meta property="og:title" content="${escapeHtml(fullTitle)}">`,
@@ -199,10 +199,8 @@ for (const { page, title, description, body } of pages) {
   const destination = page === "introduction" ? join(output, "index.html") : join(output, page, "index.html");
   await mkdir(dirname(destination), { recursive: true });
   await writeFile(destination, layout({ page, title, description, content: html }));
-  if (page !== "introduction") {
-    await mkdir(dirname(join(output, `${page}.md`)), { recursive: true });
-    await writeFile(join(output, `${page}.md`), `# ${title}\n\n> ${description}\n\n${mdxToMarkdown(body)}\n`);
-  }
+  await mkdir(dirname(join(output, `${page}.md`)), { recursive: true });
+  await writeFile(join(output, `${page}.md`), `# ${title}\n\n> ${description}\n\n${mdxToMarkdown(body)}\n`);
 }
 
 const spec = JSON.parse(await readFile(join(root, "api-reference", "openapi.json"), "utf8"));
@@ -266,9 +264,28 @@ ${(group.pages ?? []).map((page) => {
 await writeFile(join(output, "llms.txt"), llmsIndex);
 await writeFile(join(output, "llms-full.txt"), `${llmsIndex}\n---\n\n${pages.map(({ page, title, description, body }) => `# ${title}\n\nURL: ${SITE}${pageUrl(page)}\n\n> ${description}\n\n${mdxToMarkdown(body)}`).join("\n\n---\n\n")}\n`);
 
+// Google discovered these former navigation URLs before the static-site
+// migration. Preserve their destinations without reviving the old SPA fallback
+// that returned the home page for arbitrary URLs.
+const legacyRedirects = [
+  ["/cli", "/guides/cli/"],
+  ["/cli/", "/guides/cli/"],
+  ["/introduction", "/"],
+  ["/introduction/", "/"],
+];
+for (const [, destination] of legacyRedirects) {
+  await readFile(join(output, destination, "index.html"), "utf8");
+}
+await writeFile(join(output, "_redirects"), legacyRedirects.map(([source, destination]) => `${source} ${destination} 301`).join("\n") + "\n");
+
 await writeFile(join(output, "_headers"), `# Keep the pages.dev mirror out of search results; the canonical host is ${SITE}.
 https://:project.pages.dev/*
   X-Robots-Tag: noindex
+
+# Markdown is an alternate representation of each HTML page, not a separate
+# search result. HTTP Link works for non-HTML resources without hiding the
+# Markdown from coding assistants or crawlers.
+${pages.map(({ page }) => `/${page}.md\n  Link: <${SITE}${pageUrl(page)}>; rel="canonical"`).join("\n\n")}
 `);
 
 console.log(`Built ${pages.length} documentation pages + sitemap, robots, llms.txt, llms-full.txt, 404 in ${output}`);
