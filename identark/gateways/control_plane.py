@@ -300,18 +300,22 @@ class ControlPlaneGateway:
                     logger.warning("SSE event is not a dict: %s", type(event))
                     continue
 
-                if "error" in event and len(event) == 1:
+                if "error" in event and event["error"]:
                     raise ControlPlaneError(str(event["error"]))
                 # The control plane streams ``delta``; ``content`` is accepted
                 # for older servers.
+                raw_usage = event.get("usage")
+                usage: dict[str, Any] = raw_usage if isinstance(raw_usage, dict) else {}
                 content = event.get("content", event.get("delta", "")) or ""
                 streamed.append(content)
+                in_tokens = int(usage.get("input_tokens", event.get("input_tokens", 0)) or 0)
+                out_tokens = int(usage.get("output_tokens", event.get("output_tokens", 0)) or 0)
                 yield StreamChunk(
                     content=content,
                     finish_reason=event.get("finish_reason"),
                     model=event.get("model", "unknown"),
-                    input_tokens=event.get("input_tokens", 0),
-                    output_tokens=event.get("output_tokens", 0),
+                    input_tokens=in_tokens,
+                    output_tokens=out_tokens,
                 )
 
         if self._history_mode == "client":
@@ -509,8 +513,16 @@ class ControlPlaneGateway:
     def _raise_4xx(self, response: httpx.Response) -> NoReturn:
         """Parse a 4xx response and raise the appropriate exception."""
         try:
-            body = response.json()
+            raw_body = response.json()
         except Exception:
+            raw_body = {}
+
+        # FastAPI wraps HTTPException(detail={...}) inside {"detail": {...}}.
+        if isinstance(raw_body, dict) and isinstance(raw_body.get("detail"), dict):
+            body = raw_body["detail"]
+        elif isinstance(raw_body, dict):
+            body = raw_body
+        else:
             body = {}
 
         # FastAPI wraps structured errors as {"detail": {...}}; read through it
@@ -519,7 +531,12 @@ class ControlPlaneGateway:
         if isinstance(detail, dict) and "error_code" not in body:
             body = {**detail, **{k: v for k, v in body.items() if k != "detail"}}
         error_code = body.get("error_code", "unknown")
-        message = body.get("message", response.text)
+        raw_detail = (
+            raw_body.get("detail")
+            if isinstance(raw_body, dict) and isinstance(raw_body.get("detail"), str)
+            else None
+        )
+        message = body.get("message") or raw_detail or response.text
         status = response.status_code
 
         if status == 401 or error_code == "authentication_failed":
