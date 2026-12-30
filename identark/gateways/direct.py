@@ -13,6 +13,7 @@ endpoint including Ollama for fully local, zero-egress inference.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import AsyncGenerator
 from datetime import datetime, timezone
@@ -70,6 +71,7 @@ class DirectGateway:
                        If omitted, auto-detected from the client class and
                        ``base_url``. Set to ``'local'`` to force £0/$0 cost
                        tracking (e.g. when using Ollama on your own hardware).
+        max_tokens:    Maximum tokens per Anthropic response. Default: 4096.
 
     OpenAI example::
 
@@ -118,13 +120,17 @@ class DirectGateway:
         cost_cap_usd: float | None = None,
         workspace_dir: str = "/workspace",
         provider: str | None = None,
+        max_tokens: int = 4096,
     ) -> None:
         if llm_client is None:
             raise ConfigurationError("llm_client must not be None.")
         if not model:
             raise ConfigurationError("model must be a non-empty string.")
+        if max_tokens <= 0:
+            raise ConfigurationError("max_tokens must be a positive integer.")
 
         self._client = llm_client
+        self._max_tokens = max_tokens
         self._model = model
         self._system_prompt = system_prompt
         self._cost_cap = cost_cap_usd
@@ -190,6 +196,12 @@ class DirectGateway:
 
         # Accumulate cost
         self._total_cost += response.cost_usd
+
+        # Attach tool calls to the assistant message so they survive into
+        # history: without them, the next turn's rebuilt message list contains
+        # tool results whose matching assistant tool_calls block is missing.
+        if response.tool_calls:
+            response.message.tool_calls = response.tool_calls
 
         # Persist new messages + assistant response to history
         self._history.extend(new_messages)
@@ -340,29 +352,71 @@ class DirectGateway:
             ),
         )
 
-    async def _call_anthropic(
+    def _to_anthropic_payload(
         self,
         messages: list[dict[str, Any]],
         tools: list[dict[str, Any]] | None,
-        tool_choice: str | dict[str, Any],
-    ) -> LLMResponse:
-        """Make an Anthropic messages API call."""
-        # Separate system message from the rest
-        system = None
-        filtered: list[dict[str, Any]] = []
+    ) -> dict[str, Any]:
+        """Convert OpenAI-shaped messages/tools to the Anthropic Messages API.
+
+        Anthropic has no ``tool`` role: tool results become ``tool_result``
+        content blocks inside a ``user`` message, and assistant tool calls
+        become ``tool_use`` content blocks (#55).
+        """
+        system_parts: list[str] = []
+        converted: list[dict[str, Any]] = []
         for m in messages:
-            if m["role"] == "system":
-                system = m["content"]
-            else:
-                filtered.append(m)
+            role = m["role"]
+            content = m["content"]
+            if role == "system":
+                system_parts.append(str(content))
+                continue
+            if role == "tool":
+                block: dict[str, Any] = {
+                    "type": "tool_result",
+                    "tool_use_id": m.get("tool_call_id") or "",
+                    "content": content,
+                }
+                # Anthropic expects every tool_result for one assistant turn
+                # to live in a single user message.
+                if (
+                    converted
+                    and converted[-1]["role"] == "user"
+                    and isinstance(converted[-1]["content"], list)
+                ):
+                    converted[-1]["content"].append(block)
+                else:
+                    converted.append({"role": "user", "content": [block]})
+                continue
+            if role == "assistant" and m.get("tool_calls"):
+                blocks: list[dict[str, Any]] = []
+                if content:
+                    blocks.append({"type": "text", "text": str(content)})
+                for tc in m["tool_calls"]:
+                    fn = tc["function"]
+                    try:
+                        arguments = json.loads(fn["arguments"]) if fn["arguments"] else {}
+                    except json.JSONDecodeError:
+                        arguments = {}
+                    blocks.append(
+                        {
+                            "type": "tool_use",
+                            "id": tc["id"],
+                            "name": fn["name"],
+                            "input": arguments,
+                        }
+                    )
+                converted.append({"role": "assistant", "content": blocks})
+                continue
+            converted.append({"role": role, "content": content})
 
         kwargs: dict[str, Any] = {
             "model": self._model,
-            "max_tokens": 4096,
-            "messages": filtered,
+            "max_tokens": self._max_tokens,
+            "messages": converted,
         }
-        if system:
-            kwargs["system"] = system
+        if system_parts:
+            kwargs["system"] = "\n\n".join(system_parts)
         if tools:
             # Convert OpenAI tool format to Anthropic format
             kwargs["tools"] = [
@@ -373,6 +427,16 @@ class DirectGateway:
                 }
                 for t in tools
             ]
+        return kwargs
+
+    async def _call_anthropic(
+        self,
+        messages: list[dict[str, Any]],
+        tools: list[dict[str, Any]] | None,
+        tool_choice: str | dict[str, Any],
+    ) -> LLMResponse:
+        """Make an Anthropic messages API call."""
+        kwargs = self._to_anthropic_payload(messages, tools)
 
         try:
             response = await self._client.messages.create(**kwargs)
@@ -386,7 +450,6 @@ class DirectGateway:
             if block.type == "text":
                 content += block.text
             elif block.type == "tool_use":
-                import json
                 if tool_calls is None:
                     tool_calls = []
                 tool_calls.append(
@@ -588,28 +651,7 @@ class DirectGateway:
         tool_choice: str | dict[str, Any],
     ) -> AsyncGenerator[StreamChunk, None]:
         """Stream using the Anthropic messages streaming API."""
-        system: str | None = None
-        filtered = [m for m in messages if m["role"] != "system"]
-        for m in messages:
-            if m["role"] == "system":
-                system = str(m["content"])
-
-        kwargs: dict[str, Any] = {
-            "model": self._model,
-            "max_tokens": 4096,
-            "messages": filtered,
-        }
-        if system:
-            kwargs["system"] = system
-        if tools:
-            kwargs["tools"] = [
-                {
-                    "name": t["function"]["name"],
-                    "description": t["function"].get("description", ""),
-                    "input_schema": t["function"].get("parameters", {}),
-                }
-                for t in tools
-            ]
+        kwargs = self._to_anthropic_payload(messages, tools)
 
         try:
             async with self._client.messages.stream(**kwargs) as stream:

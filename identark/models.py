@@ -42,6 +42,10 @@ class Message:
         name:        Optional display name. Useful in multi-agent systems.
         tokens:      Token count. Populated automatically by the gateway
                      after ``invoke_llm`` calls.
+        tool_calls:  Tool calls requested by the assistant. Populated by the
+                     gateway on assistant messages so they survive into
+                     conversation history (a ``tool`` message must follow an
+                     assistant message carrying the matching ``tool_call_id``).
     """
 
     role: Role
@@ -49,6 +53,7 @@ class Message:
     tool_call_id: str | None = None
     name: str | None = None
     tokens: int = 0
+    tool_calls: list[ToolCall] | None = None
 
     def to_openai_dict(self) -> dict[str, Any]:
         """Serialise to the OpenAI messages API format."""
@@ -57,6 +62,15 @@ class Message:
             d["tool_call_id"] = self.tool_call_id
         if self.name is not None:
             d["name"] = self.name
+        if self.tool_calls:
+            d["tool_calls"] = [
+                {
+                    "id": tc.id,
+                    "type": tc.type,
+                    "function": {"name": tc.function.name, "arguments": tc.function.arguments},
+                }
+                for tc in self.tool_calls
+            ]
         return d
 
 

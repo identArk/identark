@@ -1,5 +1,8 @@
 """Unit tests for MockGateway and DirectGateway."""
 
+from types import SimpleNamespace
+from typing import Any
+
 import pytest
 
 from identark.exceptions import (
@@ -10,6 +13,7 @@ from identark.models import Function, LLMResponse, Message, Role, TokenUsage, To
 from identark.testing import MockGateway
 
 # ── Helpers ───────────────────────────────────────────────────────────────────
+
 
 def _make_response(content: str = "Test response", cost: float = 0.001) -> LLMResponse:
     return LLMResponse(
@@ -35,15 +39,14 @@ def _make_tool_response() -> LLMResponse:
 
 # ── MockGateway ───────────────────────────────────────────────────────────────
 
+
 class TestMockGateway:
     @pytest.mark.asyncio
     async def test_returns_queued_response(self):
         mock = MockGateway()
         mock.queue_response(_make_response("Hello!"))
 
-        response = await mock.invoke_llm(
-            new_messages=[Message(role=Role.USER, content="Hi")]
-        )
+        response = await mock.invoke_llm(new_messages=[Message(role=Role.USER, content="Hi")])
         assert response.message.content == "Hello!"
 
     @pytest.mark.asyncio
@@ -90,13 +93,17 @@ class TestMockGateway:
         mock.queue_response(_make_response())
         mock.queue_response(_make_response())
 
-        await mock.invoke_llm(new_messages=[
-            Message(role=Role.USER, content="a"),
-            Message(role=Role.USER, content="b"),
-        ])
-        await mock.invoke_llm(new_messages=[
-            Message(role=Role.USER, content="c"),
-        ])
+        await mock.invoke_llm(
+            new_messages=[
+                Message(role=Role.USER, content="a"),
+                Message(role=Role.USER, content="b"),
+            ]
+        )
+        await mock.invoke_llm(
+            new_messages=[
+                Message(role=Role.USER, content="c"),
+            ]
+        )
 
         assert mock.total_messages_sent == 3
 
@@ -158,14 +165,17 @@ class TestMockGateway:
 
 # ── DirectGateway init ────────────────────────────────────────────────────────
 
+
 class TestDirectGatewayInit:
     def test_raises_on_none_client(self):
         from identark import DirectGateway
+
         with pytest.raises(ConfigurationError):
             DirectGateway(llm_client=None, model="gpt-4o")
 
     def test_raises_on_empty_model(self):
         from identark import DirectGateway
+
         with pytest.raises(ConfigurationError):
             DirectGateway(llm_client=object(), model="")
 
@@ -227,6 +237,7 @@ class TestDirectGatewayInit:
 
 
 # ── DirectGateway provider detection ─────────────────────────────────────────
+
 
 class TestDirectGatewayProviderDetection:
     """Tests for automatic and explicit provider detection."""
@@ -305,3 +316,216 @@ class TestDirectGatewayProviderDetection:
 
         gw = DirectGateway(llm_client=object(), model="gpt-4o", provider="local")
         assert isinstance(gw.provider, str)
+
+
+# ── DirectGateway tool-call history & Anthropic conversion ────────────────────
+
+
+def _tool_call_completion() -> Any:
+    """Canned OpenAI completion whose assistant message requests a tool call."""
+    tool_call = SimpleNamespace(
+        id="call_1",
+        function=SimpleNamespace(name="search", arguments='{"q": "ai"}'),
+    )
+    message = SimpleNamespace(content="", tool_calls=[tool_call])
+    choice = SimpleNamespace(message=message, finish_reason="tool_calls")
+    usage = SimpleNamespace(prompt_tokens=10, completion_tokens=5, prompt_tokens_details=None)
+    return SimpleNamespace(choices=[choice], usage=usage)
+
+
+def _text_completion(text: str = "done") -> Any:
+    message = SimpleNamespace(content=text, tool_calls=None)
+    choice = SimpleNamespace(message=message, finish_reason="stop")
+    usage = SimpleNamespace(prompt_tokens=10, completion_tokens=5, prompt_tokens_details=None)
+    return SimpleNamespace(choices=[choice], usage=usage)
+
+
+class _FakeCompletions:
+    def __init__(self, *completions: Any) -> None:
+        self._completions = list(completions)
+        self.last_kwargs: dict[str, Any] = {}
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.last_kwargs = kwargs
+        if len(self._completions) > 1:
+            return self._completions.pop(0)
+        return self._completions[0]
+
+
+class _FakeChat:
+    def __init__(self, *completions: Any) -> None:
+        self.completions = _FakeCompletions(*completions)
+
+
+class _FakeOpenAIClient:
+    base_url = "https://api.openai.com/v1"
+
+    def __init__(self, *completions: Any) -> None:
+        self.chat = _FakeChat(*completions)
+
+
+def _anthropic_text_response(text: str = "ok") -> Any:
+    return SimpleNamespace(
+        content=[SimpleNamespace(type="text", text=text)],
+        usage=SimpleNamespace(input_tokens=3, output_tokens=4),
+        stop_reason="end_turn",
+    )
+
+
+class _FakeAnthropicMessages:
+    def __init__(self, response_obj: Any) -> None:
+        self._response = response_obj
+        self.last_kwargs: dict[str, Any] = {}
+
+    async def create(self, **kwargs: Any) -> Any:
+        self.last_kwargs = kwargs
+        return self._response
+
+
+class _FakeAnthropic:
+    """Class name contains 'Anthropic' → provider auto-detection picks it."""
+
+    def __init__(self, response_obj: Any) -> None:
+        self.messages = _FakeAnthropicMessages(response_obj)
+
+
+class TestDirectGatewayToolCallHistory:
+    """Gateway-held history must preserve assistant tool_calls (#53)."""
+
+    @pytest.mark.asyncio
+    async def test_assistant_tool_calls_survive_in_history(self):
+        from identark import DirectGateway
+
+        gw = DirectGateway(llm_client=_FakeOpenAIClient(_tool_call_completion()), model="gpt-4o")
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="q")])
+
+        assistant = gw.history[-1]
+        assert assistant.tool_calls is not None
+        assert assistant.tool_calls[0].function.name == "search"
+        sent = assistant.to_openai_dict()
+        assert sent["tool_calls"][0]["function"]["name"] == "search"
+
+    @pytest.mark.asyncio
+    async def test_next_turn_sends_complete_tool_sequence(self):
+        from identark import DirectGateway
+
+        client = _FakeOpenAIClient(_tool_call_completion(), _text_completion())
+        gw = DirectGateway(llm_client=client, model="gpt-4o")
+
+        # Turn 1: the assistant requests a tool call.
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="q")])
+        # The caller executes the tool and persists the result.
+        await gw.persist_messages(
+            [Message(role=Role.TOOL, content='{"result": 42}', tool_call_id="call_1")]
+        )
+        # Turn 2: any further call must send a valid sequence.
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="thanks")])
+
+        sent = client.chat.completions.last_kwargs["messages"]
+        roles = [m["role"] for m in sent]
+        assert roles == ["user", "assistant", "tool", "user"]
+        assert sent[1]["tool_calls"][0]["id"] == "call_1"
+        assert sent[2]["tool_call_id"] == "call_1"
+
+
+class TestDirectGatewayAnthropicConversion:
+    """OpenAI-shaped history is converted for the Anthropic API (#55)."""
+
+    @pytest.mark.asyncio
+    async def test_tool_messages_become_tool_result_blocks(self):
+        from identark import DirectGateway
+
+        client = _FakeAnthropic(_anthropic_text_response())
+        gw = DirectGateway(llm_client=client, model="claude-3-5-sonnet-20241022")
+        await gw.persist_messages(
+            [
+                Message(role=Role.USER, content="q"),
+                Message(
+                    role=Role.ASSISTANT,
+                    content="let me look",
+                    tool_calls=[
+                        ToolCall(
+                            id="call_1",
+                            function=Function(name="search", arguments='{"q": "ai"}'),
+                        )
+                    ],
+                ),
+                Message(role=Role.TOOL, content='{"result": 42}', tool_call_id="call_1"),
+            ]
+        )
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="follow-up")])
+
+        sent = client.messages.last_kwargs["messages"]
+        assistant = next(m for m in sent if m["role"] == "assistant")
+        assert assistant["content"][0] == {"type": "text", "text": "let me look"}
+        assert assistant["content"][1] == {
+            "type": "tool_use",
+            "id": "call_1",
+            "name": "search",
+            "input": {"q": "ai"},
+        }
+        tool_user = next(m for m in sent if m["role"] == "user" and isinstance(m["content"], list))
+        assert tool_user["content"][0] == {
+            "type": "tool_result",
+            "tool_use_id": "call_1",
+            "content": '{"result": 42}',
+        }
+
+    @pytest.mark.asyncio
+    async def test_consecutive_tool_results_merge_into_one_user_message(self):
+        from identark import DirectGateway
+
+        client = _FakeAnthropic(_anthropic_text_response())
+        gw = DirectGateway(llm_client=client, model="claude-3-5-sonnet-20241022")
+        await gw.persist_messages(
+            [
+                Message(
+                    role=Role.ASSISTANT,
+                    content="",
+                    tool_calls=[
+                        ToolCall(id="c1", function=Function(name="a", arguments="{}")),
+                        ToolCall(id="c2", function=Function(name="b", arguments="{}")),
+                    ],
+                ),
+                Message(role=Role.TOOL, content="r1", tool_call_id="c1"),
+                Message(role=Role.TOOL, content="r2", tool_call_id="c2"),
+            ]
+        )
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="go")])
+
+        sent = client.messages.last_kwargs["messages"]
+        tool_user = [m for m in sent if m["role"] == "user" and isinstance(m["content"], list)]
+        assert len(tool_user) == 1
+        assert [b["tool_use_id"] for b in tool_user[0]["content"]] == ["c1", "c2"]
+
+    @pytest.mark.asyncio
+    async def test_system_messages_are_concatenated(self):
+        from identark import DirectGateway
+
+        client = _FakeAnthropic(_anthropic_text_response())
+        gw = DirectGateway(llm_client=client, model="claude-3-5-sonnet-20241022")
+        await gw.persist_messages(
+            [
+                Message(role=Role.SYSTEM, content="first"),
+                Message(role=Role.SYSTEM, content="second"),
+            ]
+        )
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="hi")])
+
+        assert client.messages.last_kwargs["system"] == "first\n\nsecond"
+
+    @pytest.mark.asyncio
+    async def test_max_tokens_is_configurable(self):
+        from identark import DirectGateway
+
+        client = _FakeAnthropic(_anthropic_text_response())
+        gw = DirectGateway(llm_client=client, model="claude-3-5-sonnet-20241022", max_tokens=8192)
+        await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="hi")])
+
+        assert client.messages.last_kwargs["max_tokens"] == 8192
+
+    def test_max_tokens_must_be_positive(self):
+        from identark import DirectGateway
+
+        with pytest.raises(ConfigurationError):
+            DirectGateway(llm_client=object(), model="m", max_tokens=0)
