@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import AsyncGenerator
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
@@ -115,7 +115,7 @@ class MockGateway:
         """Return a mock file:// presigned URL."""
         self._file_url_calls.append({"file_path": file_path, "method": method})
         resolved = Path(self._workspace) / file_path.removeprefix("/workspace/")
-        expiry = datetime.now(timezone.utc).replace(hour=23, minute=59).isoformat()
+        expiry = (datetime.now(timezone.utc) + timedelta(minutes=15)).isoformat()
         return PresignedURL(
             url=resolved.as_uri(),
             expires_at=expiry,

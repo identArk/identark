@@ -11,10 +11,10 @@ import pytest
 
 from identark.exceptions import (
     AuthenticationError,
-    ControlPlaneError,
     CostCapExceededError,
     NetworkError,
     PathNotAllowedError,
+    RateLimitError,
     SessionNotFoundError,
 )
 from identark.gateways.control_plane import ControlPlaneGateway
@@ -365,8 +365,8 @@ class TestErrorHandling:
             api_key="test-key",
             url="https://api.identark.io/v1",
         )
-        # Note: 429 rate limits are typically not retried by control plane
-        # They bubble up as ControlPlaneError
+        # Note: 429 rate limits are not retried; they surface as
+        # RateLimitError with Retry-After parsed (default 60s when absent).
         mock_control_plane.inject_error(
             "invoke_llm",
             429,
@@ -377,8 +377,8 @@ class TestErrorHandling:
         )
 
         with mock_control_plane.mocked():
-            # Should raise a ControlPlaneError (not retried)
-            with pytest.raises(ControlPlaneError):
+            # Should raise a RateLimitError (not retried)
+            with pytest.raises(RateLimitError):
                 await gateway.invoke_llm(sample_messages)
 
 

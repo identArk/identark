@@ -12,6 +12,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from identark import __version__
 from identark.exceptions import (
     AuthenticationError,
     ConfigurationError,
@@ -23,6 +24,7 @@ from identark.exceptions import (
     CredentialResolveScopeError,
     NetworkError,
     PathNotAllowedError,
+    RateLimitError,
     SessionNotFoundError,
 )
 from identark.gateways.control_plane import ControlPlaneGateway
@@ -433,6 +435,21 @@ class TestErrorHandling:
                 await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="Hi")])
 
         assert gw._client.request.call_count == 2
+
+    async def test_429_raises_rate_limit_error_with_retry_after(self) -> None:
+        gw = _make_gateway()
+        resp = _mock_response(429, {"message": "Slow down"})
+        resp.headers = {"retry-after": "30"}
+        gw._client.request = AsyncMock(return_value=resp)
+        with pytest.raises(RateLimitError) as exc_info:
+            await gw.invoke_llm(new_messages=[Message(role=Role.USER, content="Hi")])
+        assert exc_info.value.retry_after_seconds == 30
+
+
+class TestClientConfiguration:
+    async def test_sdk_header_reports_package_version(self) -> None:
+        gw = _make_gateway()
+        assert gw._client.headers["x-identark-sdk"] == __version__
 
 
 # ── History modes (server vs zero-retention client) ───────────────────────────
