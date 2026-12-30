@@ -149,7 +149,10 @@ class ManagedToolsClient:
             if time.monotonic() >= deadline:
                 raise TimeoutError(f"Timed out waiting for managed execution {execution_id}")
             await asyncio.sleep(poll_interval)
-            current = await self.resume_execution(execution_id)
+            # Poll with get_execution: resume_execution is for the
+            # approval/paused flow and returns 409 execution_in_progress
+            # while the execution is still running (#52).
+            current = await self.get_execution(execution_id)
         return current
 
     async def _request(self, method: str, path: str, **kwargs: Any) -> dict[str, Any]:

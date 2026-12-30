@@ -56,6 +56,24 @@ async def test_create_execution_sends_only_capability_request() -> None:
     assert "password" not in str(kwargs["json"])  # nosec B101
 
 
+async def test_wait_for_execution_polls_get_not_resume() -> None:
+    """wait_for_execution must poll with GET, not POST resume (#52)."""
+    client = ManagedToolsClient(api_key="csk-test", url="https://api.identark.io/v1")
+    client._client.request = AsyncMock(
+        side_effect=[
+            response(200, execution("running")),
+            response(200, execution("succeeded")),
+        ]
+    )
+
+    result = await client.wait_for_execution("exec-1", poll_interval=0.0)
+
+    assert result.status == "succeeded"
+    calls = client._client.request.call_args_list
+    assert [call.args[0] for call in calls] == ["GET", "GET"]
+    assert all(call.args[1] == "/mcp/managed-databases/executions/exec-1" for call in calls)
+
+
 async def test_structured_error_is_preserved() -> None:
     client = ManagedToolsClient(api_key="csk-test", url="https://api.identark.io/v1")
     client._client.request = AsyncMock(
