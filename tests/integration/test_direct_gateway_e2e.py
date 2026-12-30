@@ -368,14 +368,6 @@ class TestStreaming:
                     _openai_stream_chunk(usage=(5, 10), with_choice=False),
                 ),
                 id="openai-trailing-usage-chunk",
-                marks=pytest.mark.xfail(
-                    strict=True,
-                    reason=(
-                        "DirectGateway._stream_openai emits the final StreamChunk (and "
-                        "books cost) when it sees finish_reason, before OpenAI's trailing "
-                        "usage-only chunk arrives, so token counts and streamed cost are 0"
-                    ),
-                ),
             ),
         ],
     )
