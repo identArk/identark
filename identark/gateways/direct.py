@@ -110,6 +110,20 @@ class DirectGateway:
         )
     """
 
+    async def request_capability(
+        self,
+        capability: str,
+        provider: str,
+        payload: dict[str, Any],
+        idempotency_key: str,
+    ) -> dict[str, Any]:
+        """Governed actions require the control-plane security boundary."""
+        raise RuntimeError("Governed capability requests require ControlPlaneGateway")
+
+    async def get_capability_execution(self, execution_id: str) -> dict[str, Any]:
+        """Governed execution state exists only in the control plane."""
+        raise RuntimeError("Governed capability requests require ControlPlaneGateway")
+
     def __init__(
         self,
         llm_client: Any,
@@ -273,10 +287,16 @@ class DirectGateway:
         return msgs
 
     def _resolve_workspace_path(self, file_path: str) -> Path:
-        """Validate and resolve a file path to the local workspace."""
-        if not file_path.startswith("/workspace/"):
+        """Validate and resolve a file path strictly inside the local workspace."""
+        if not file_path.startswith("/workspace/") or "\\" in file_path:
             raise PathNotAllowedError(file_path)
         relative = file_path.removeprefix("/workspace/")
+        if ".." in Path(relative).parts:
+            raise PathNotAllowedError(file_path)
+        workspace_root = self._workspace.resolve()
+        candidate = (workspace_root / relative).resolve()
+        if not candidate.is_relative_to(workspace_root) or candidate == workspace_root:
+            raise PathNotAllowedError(file_path)
         return self._workspace / relative
 
     async def _call_openai(
@@ -336,7 +356,8 @@ class DirectGateway:
                 output_tokens=output_tokens,
                 total_tokens=input_tokens + output_tokens,
                 cached_tokens=getattr(usage, "prompt_tokens_details", None)
-                and getattr(usage.prompt_tokens_details, "cached_tokens", 0) or 0,
+                and getattr(usage.prompt_tokens_details, "cached_tokens", 0)
+                or 0,
             ),
         )
 
@@ -387,6 +408,7 @@ class DirectGateway:
                 content += block.text
             elif block.type == "tool_use":
                 import json
+
                 if tool_calls is None:
                     tool_calls = []
                 tool_calls.append(
@@ -454,8 +476,7 @@ class DirectGateway:
         # String fallback for edge cases (provider SDK variations)
         exc_str = str(exc).lower()
         if any(
-            kw in exc_str
-            for kw in ("content_filter", "content filtering policy", "output blocked")
+            kw in exc_str for kw in ("content_filter", "content filtering policy", "output blocked")
         ):
             raise ContentPolicyError(str(exc)) from exc
 
@@ -486,8 +507,7 @@ class DirectGateway:
         # String fallback
         exc_str = str(exc).lower()
         if any(
-            kw in exc_str
-            for kw in ("content filtering policy", "output blocked", "content policy")
+            kw in exc_str for kw in ("content filtering policy", "output blocked", "content policy")
         ):
             raise ContentPolicyError(str(exc)) from exc
 
@@ -525,8 +545,19 @@ class DirectGateway:
             if self._provider == "anthropic"
             else self._stream_openai(messages, tools, tool_choice)
         )
+        accumulated: list[str] = []
+        output_tokens = 0
         async for chunk in delegate:
+            if chunk.content:
+                accumulated.append(chunk.content)
+            if chunk.output_tokens:
+                output_tokens = chunk.output_tokens
             yield chunk
+
+        self._history.extend(new_messages)
+        self._history.append(
+            Message(role=Role.ASSISTANT, content="".join(accumulated), tokens=output_tokens)
+        )
 
     async def _stream_openai(
         self,
