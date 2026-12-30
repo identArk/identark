@@ -637,3 +637,128 @@ class TestNestedErrorDetail:
         assert info.value.error_code == "insufficient_scope"
         assert info.value.required_scope == "audit:read"
         assert info.value.message == "This API key lacks the required scope: audit:read"
+
+
+class TestSessionAdoption:
+    """Without a configured session, the gateway keeps the one the control plane assigns."""
+
+    @staticmethod
+    def _gateway(
+        handler: Any, monkeypatch: pytest.MonkeyPatch, **kwargs: Any
+    ) -> ControlPlaneGateway:
+        import httpx
+
+        monkeypatch.delenv("IDENTARK_SESSION_ID", raising=False)
+        gw = _make_gateway(**kwargs)
+        gw._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(handler), base_url="https://api.identark.io/v1"
+        )
+        return gw
+
+    async def test_invoke_reuses_the_assigned_session(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        sent: list[dict[str, Any]] = []
+        cost_params: list[str | None] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            if request.url.path.endswith("/sessions/cost"):
+                cost_params.append(request.url.params.get("session_id"))
+                return httpx.Response(200, json={"session_id": "sess-abc", "cost_usd": 0.0024})
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={**_llm_response_body(), "session_id": "sess-abc"})
+
+        gw = self._gateway(handler, monkeypatch)
+        assert gw.session_id is None
+
+        await gw.invoke_llm([Message(role=Role.USER, content="one")])
+        await gw.invoke_llm([Message(role=Role.USER, content="two")])
+        cost = await gw.get_session_cost()
+
+        assert "session_id" not in sent[0]
+        assert sent[1]["session_id"] == "sess-abc"
+        assert gw.session_id == "sess-abc"
+        assert cost_params == ["sess-abc"]
+        assert cost == 0.0024
+
+    async def test_configured_session_is_never_replaced(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        sent: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={**_llm_response_body(), "session_id": "sess-other"})
+
+        gw = self._gateway(handler, monkeypatch, session_id="sess-mine")
+
+        await gw.invoke_llm([Message(role=Role.USER, content="one")])
+        await gw.invoke_llm([Message(role=Role.USER, content="two")])
+
+        assert [p["session_id"] for p in sent] == ["sess-mine", "sess-mine"]
+        assert gw.session_id == "sess-mine"
+
+    async def test_stream_adopts_the_session_header(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        import httpx
+
+        sent: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            if request.url.path.endswith("/llm/stream"):
+                body = 'data: {"delta": "Hi", "finish_reason": "stop"}\n\n'
+                return httpx.Response(
+                    200,
+                    text=body,
+                    headers={"content-type": "text/event-stream", "X-Session-ID": "sess-stream"},
+                )
+            return httpx.Response(200, json=_llm_response_body())
+
+        gw = self._gateway(handler, monkeypatch)
+
+        async for _ in gw.invoke_llm_stream([Message(role=Role.USER, content="one")]):
+            pass
+        await gw.invoke_llm([Message(role=Role.USER, content="two")])
+
+        assert "session_id" not in sent[0]
+        assert sent[1]["session_id"] == "sess-stream"
+
+    async def test_persist_adopts_the_assigned_session(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        sent: list[dict[str, Any]] = []
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            sent.append(json.loads(request.content))
+            return httpx.Response(200, json={"persisted": 1, "session_id": "sess-p"})
+
+        gw = self._gateway(handler, monkeypatch)
+
+        await gw.persist_messages([Message(role=Role.USER, content="one")])
+        await gw.persist_messages([Message(role=Role.USER, content="two")])
+
+        assert "session_id" not in sent[0]
+        assert sent[1]["session_id"] == "sess-p"
+
+    async def test_response_without_a_session_leaves_it_unset(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import httpx
+
+        body = _llm_response_body()
+        del body["session_id"]
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json=body)
+
+        gw = self._gateway(handler, monkeypatch)
+
+        await gw.invoke_llm([Message(role=Role.USER, content="one")])
+
+        assert gw.session_id is None
